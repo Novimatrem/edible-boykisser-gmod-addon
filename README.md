@@ -1,5 +1,7 @@
 # edible-boykisser-gmod-addon
 
+Important note: required to depend upon the boykisser_npc model from Boykisser PM De-optimized by novimatrem (716 lbs/324 kg) [that's me!], available here: [https://steamcommunity.com/sharedfiles/filedetails/?id=3793500178](https://steamcommunity.com/sharedfiles/filedetails/?id=3793500178)
+
 Spawn the boykisser with the spawnmenu inside of gamemodes like Sandbox by holding Q > Entities > Novimatrem > Edible Boykisser, and eat them with E.
 
 You will be healed if you're below max health.
