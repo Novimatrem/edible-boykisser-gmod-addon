@@ -6,28 +6,77 @@ ENT.PrintName = "Edible Boykisser"
 ENT.Spawnable = true
 ENT.Category = "Novimatrem"
 
--- Everything inside here only runs on the Server
 if SERVER then
-    -- Shared "eat" logic. Handles both the SENT and its ragdoll,
+    -- Helper: mark an entity and its children as edible and point them to the ragdoll root
+    local function TagRagdollAndChildren(ragdoll, ownerSent)
+        if not IsValid(ragdoll) then return end
+
+        ragdoll.EdibleBoykisser = true
+        ragdoll.EB_Owner = ownerSent
+        ragdoll:SetUseType(SIMPLE_USE)
+
+        -- Some ragdolls create child physics entities; tag them too so traces hit them reliably
+        local children = ragdoll:GetChildren()
+        if children and #children > 0 then
+            for _, child in ipairs(children) do
+                if IsValid(child) then
+                    child.EdibleBoykisser = true
+                    child.EB_Owner = ragdoll
+                    if child.SetUseType then
+                        child:SetUseType(SIMPLE_USE)
+                    end
+                end
+            end
+        end
+    end
+
+    -- Shared "eat" logic. Handles both the SENT and its ragdoll/children,
     -- and prevents double-healing if multiple hooks fire.
     local function TryEat(ply, ent)
         if not IsValid(ply) or not ply:IsPlayer() then return false end
         if ply:Health() <= 0 then return false end
-        if not IsValid(ent) or not ent.EdibleBoykisser then return false end
-        if ent.EB_Consumed then return false end
+        if not IsValid(ent) then return false end
 
-        ent.EB_Consumed = true
+        -- If we hit a child piece, follow EB_Owner up to the ragdoll root (or SENT)
+        local target = ent
+        if IsValid(target.EB_Owner) then
+            target = target.EB_Owner
+        end
 
+        -- If the target is still a child (rare), try one more hop
+        if IsValid(target.EB_Owner) and target.EB_Owner ~= target then
+            target = target.EB_Owner
+        end
+
+        if not IsValid(target) or not target.EdibleBoykisser then return false end
+        if target.EB_Consumed then return false end
+
+        -- Mark consumed on the ragdoll root and any linked pieces to avoid races
+        target.EB_Consumed = true
+
+        -- If the ragdoll has children, mark them consumed too
+        local children = target:GetChildren()
+        if children and #children > 0 then
+            for _, child in ipairs(children) do
+                if IsValid(child) then
+                    child.EB_Consumed = true
+                end
+            end
+        end
+
+        -- Heal the player
         ply:SetHealth(math.min(ply:GetMaxHealth(), ply:Health() + 25))
 
         -- Remove the owning SENT (which removes the ragdoll via DeleteOnRemove)
-        local owner = ent.EB_Owner
-        if IsValid(owner) and owner ~= ent then
-            owner.EB_Consumed = true
-            owner:Remove()
+        local ownerSent = target.EB_Owner
+        if IsValid(ownerSent) and ownerSent ~= target then
+            ownerSent.EB_Consumed = true
+            ownerSent:Remove()
         else
-            ent:Remove()
+            -- If target is the SENT itself, remove it
+            target:Remove()
         end
+
         return true
     end
 
@@ -37,8 +86,6 @@ if SERVER then
     end)
 
     -- Fallback hook: fires on +use keypress and does its own trace.
-    -- This is what makes it work reliably on dedicated servers where
-    -- prop_ragdoll's use type isn't honored by GM:PlayerUse.
     hook.Add("KeyPress", "EdibleBoykisser_KeyPress", function(ply, key)
         if key ~= IN_USE then return end
         if not IsValid(ply) then return end
@@ -47,13 +94,13 @@ if SERVER then
             start  = ply:EyePos(),
             endpos = ply:EyePos() + ply:GetAimVector() * 100,
             filter = ply,
+            mask = MASK_SHOT -- ensure we hit physics pieces
         })
 
         local ent = tr.Entity
         if not IsValid(ent) then return end
 
-        -- Try the traced entity, then its owner (in case the trace
-        -- landed on a child physics object).
+        -- Try the traced entity, then its owner (in case the trace landed on a child physics object).
         if TryEat(ply, ent) then return end
         if IsValid(ent.EB_Owner) then
             TryEat(ply, ent.EB_Owner)
@@ -62,7 +109,6 @@ if SERVER then
 
     function ENT:Initialize()
         -- Make the SENT itself invisible and non-colliding.
-        -- It exists only to spawn and manage the ragdoll.
         self.EdibleBoykisser = true
         self:SetModel("models/boykisser/npc/boykisser_npc.mdl")
         self:SetNoDraw(true)
@@ -84,11 +130,10 @@ if SERVER then
         ragdoll:Spawn()
         ragdoll:Activate()
 
-        -- Tag it so our hooks recognize it, and let it be +used
-        ragdoll.EdibleBoykisser = true
-        ragdoll.EB_Owner       = self
-        ragdoll:SetUseType(SIMPLE_USE)
+        -- Tag it and its children so our hooks recognize any piece that gets traced
+        TagRagdollAndChildren(ragdoll, self)
 
+        -- Keep a reference
         self.Ragdoll = ragdoll
 
         -- If the SENT is removed for any reason, remove the ragdoll with it
@@ -105,3 +150,4 @@ if SERVER then
         return true
     end
 end
+
